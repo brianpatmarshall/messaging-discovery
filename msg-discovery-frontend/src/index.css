@@ -1,0 +1,299 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * ============================================================================
+ * THEMES
+ * ============================================================================
+ *
+ * Each theme is a block of custom properties. Switching `data-theme` on <html>
+ * re-points every colour in the app at once - no React re-render, no per-component
+ * branching, and no chance of one panel keeping the old palette.
+ *
+ * Values are space-separated RGB channels, not hex, because that is the form Tailwind's
+ * alpha modifier needs: `bg-signal/20` compiles to `rgb(var(--signal) / 0.2)`.
+ *
+ * Adding a theme means adding one block here and one entry in src/theme/themes.ts.
+ *
+ * A note on the per-system accents. Within a theme each messaging system owns exactly one
+ * slot, so a badge, a bar and a graph node always agree about what colour Kafka is. Across
+ * themes the hue moves, because a palette that reads well against indigo does not read
+ * well against racing green. Identity is per-theme and consistent; it is not global.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Signal Ops — the default. Deep indigo with a violet primary; an ops console
+ * at 2am, which is when most of these questions actually get asked.
+ * ------------------------------------------------------------------------- */
+:root,
+[data-theme='signal-ops'] {
+  --void:  7 7 14;
+  --base:  11 11 22;
+  --panel: 17 17 31;
+  --raise: 24 24 41;
+  --edge:  36 36 56;
+
+  --signal:        168 85 247;
+  --signal-bright: 192 132 252;
+  --signal-dim:    124 58 237;
+
+  --ink-bright: 244 244 251;
+  --ink:        201 201 222;
+  --ink-dim:    124 127 154;
+  --ink-faint:  75 78 102;
+
+  --ok:   124 240 61;
+  --warn: 255 176 32;
+  --bad:  255 77 109;
+
+  --sys-amber:  255 176 32;
+  --sys-violet: 168 85 247;
+  --sys-ember:  255 106 61;
+  --sys-coral:  255 77 109;
+  --sys-sky:    56 189 248;
+  --sys-steel:  139 147 176;
+  --sys-lime:   124 240 61;
+
+  --grid-line: 255 255 255;
+  --grid-alpha: 0.022;
+
+  --font-display: 'Space Grotesk';
+  --font-mono: 'JetBrains Mono';
+
+  --shadow-glow: 0 0 0 1px rgb(var(--signal) / 0.25), 0 0 24px -4px rgb(var(--signal) / 0.35);
+  --shadow-glow-soft: 0 0 20px -6px rgb(var(--signal) / 0.4);
+  --shadow-panel: 0 1px 0 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px -12px rgb(0 0 0 / 0.8);
+}
+
+/* ---------------------------------------------------------------------------
+ * British Racing Green — deep BRG with brass and cream. Warmer and quieter than
+ * Signal Ops; the accents are pulled toward earth tones so nothing fights the green.
+ * ------------------------------------------------------------------------- */
+[data-theme='british-racing-green'] {
+  --void:  4 14 10;
+  --base:  7 22 15;
+  --panel: 10 31 21;
+  --raise: 16 46 31;
+  --edge:  27 68 47;
+
+  /* Brass, not gold - gold on green reads as festive, brass reads as instrument panel. */
+  --signal:        200 169 81;
+  --signal-bright: 228 201 124;
+  --signal-dim:    150 124 52;
+
+  --ink-bright: 244 241 229;   /* cream */
+  --ink:        206 212 197;
+  --ink-dim:    139 158 140;
+  --ink-faint:  93 114 98;
+
+  --ok:   126 200 116;
+  --warn: 219 165 66;
+  --bad:  201 82 68;           /* oxide red */
+
+  --sys-amber:  226 168 60;    /* brass       - ActiveMQ */
+  --sys-violet: 178 148 214;   /* heather     - Kafka */
+  --sys-ember:  213 106 62;    /* rust        - JBossMQ */
+  --sys-coral:  201 90 90;     /* indian red  - RabbitMQ */
+  --sys-sky:    126 180 190;   /* duck egg    - IBM MQ */
+  --sys-steel:  152 166 150;   /* sage        - Generic JMS */
+  --sys-lime:   154 202 98;    /* moss        - Home-Grown */
+
+  --grid-line: 200 169 81;
+  --grid-alpha: 0.03;
+
+  --font-display: 'Space Grotesk';
+  --font-mono: 'JetBrains Mono';
+
+  --shadow-glow: 0 0 0 1px rgb(var(--signal) / 0.28), 0 0 24px -4px rgb(var(--signal) / 0.3);
+  --shadow-glow-soft: 0 0 20px -6px rgb(var(--signal) / 0.35);
+  --shadow-panel: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 8px 24px -12px rgb(0 0 0 / 0.75);
+}
+
+/* ---------------------------------------------------------------------------
+ * Drafting Table — light. For printing, projectors, and bright rooms.
+ * The accents are darkened rather than reused: the dark-theme values would fail
+ * contrast against white.
+ * ------------------------------------------------------------------------- */
+[data-theme='drafting-table'] {
+  --void:  243 244 248;
+  --base:  255 255 255;
+  --panel: 255 255 255;
+  --raise: 240 242 247;
+  --edge:  216 220 229;
+
+  --signal:        109 40 217;
+  --signal-bright: 76 29 149;
+  --signal-dim:    167 139 250;
+
+  --ink-bright: 15 18 32;
+  --ink:        45 51 72;
+  --ink-dim:    97 105 128;
+  --ink-faint:  145 152 172;
+
+  --ok:   21 128 61;
+  --warn: 161 98 7;
+  --bad:  190 32 62;
+
+  --sys-amber:  161 98 7;
+  --sys-violet: 109 40 217;
+  --sys-ember:  194 65 12;
+  --sys-coral:  190 32 62;
+  --sys-sky:    3 105 161;
+  --sys-steel:  82 92 122;
+  --sys-lime:   58 138 30;
+
+  --grid-line: 15 18 32;
+  --grid-alpha: 0.03;
+
+  --font-display: 'Space Grotesk';
+  --font-mono: 'JetBrains Mono';
+
+  --shadow-glow: 0 0 0 1px rgb(var(--signal) / 0.3), 0 4px 16px -6px rgb(var(--signal) / 0.3);
+  --shadow-glow-soft: 0 4px 14px -8px rgb(var(--signal) / 0.45);
+  --shadow-panel: 0 1px 2px 0 rgb(15 18 32 / 0.06), 0 4px 12px -6px rgb(15 18 32 / 0.12);
+}
+
+/*
+ * ============================================================================
+ * BASE
+ * ============================================================================
+ */
+
+body {
+  @apply bg-deep-void text-ink font-display antialiased;
+  min-height: 100vh;
+  /* Themes swap instantly; easing the surface colours stops it reading as a flash. */
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.grid-backdrop {
+  @apply bg-grid bg-grid;
+}
+
+/* ---------------------------------------------------------------- Scrollbars */
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  @apply bg-deep-base;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-deep-edge rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-signal/50;
+}
+
+::selection {
+  @apply bg-signal/30 text-ink-bright;
+}
+
+/* ---------------------------------------------------------------- Panels */
+
+.panel {
+  @apply bg-deep-panel border border-deep-edge rounded-xl shadow-panel;
+}
+
+.panel-head {
+  @apply flex items-center gap-2 px-4 py-3 border-b border-deep-edge;
+}
+
+.panel-title {
+  @apply text-sm font-semibold tracking-wide text-ink-bright uppercase;
+}
+
+/* ---------------------------------------------------------------- Forms */
+
+input[type='text'],
+input[type='search'],
+textarea {
+  @apply bg-deep-void border border-deep-edge rounded-lg px-3 py-2;
+  @apply text-ink placeholder-ink-faint;
+  @apply focus:outline-none focus:border-signal/60 focus:ring-1 focus:ring-signal/30;
+  @apply transition-colors;
+}
+
+.btn {
+  @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm;
+  @apply transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed;
+}
+
+.btn-primary {
+  @apply bg-signal/20 text-signal-bright border border-signal/50;
+  @apply hover:bg-signal/30 hover:shadow-glow-soft disabled:hover:shadow-none;
+}
+
+.btn-ghost {
+  @apply bg-deep-raise text-ink border border-deep-edge hover:border-ink-faint hover:text-ink-bright;
+}
+
+.btn-danger {
+  @apply bg-bad/15 text-bad border border-bad/40 hover:bg-bad/25;
+}
+
+/* ---------------------------------------------------------------- Tables */
+
+.data-table {
+  @apply w-full text-sm font-mono border-collapse;
+}
+
+.data-table th {
+  @apply sticky top-0 z-10 bg-deep-raise text-ink-dim font-semibold text-left;
+  @apply px-3 py-2 border-b border-deep-edge whitespace-nowrap uppercase tracking-wider;
+  font-size: 11px;
+}
+
+.data-table td {
+  @apply px-3 py-2 border-b border-deep-edge/60 align-top;
+}
+
+.data-table tbody tr:hover td {
+  @apply bg-deep-raise/60;
+}
+
+/* ---------------------------------------------------------------- Badges */
+
+.badge {
+  @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono;
+  @apply border whitespace-nowrap;
+}
+
+/* ---------------------------------------------------------------- Status dot */
+
+.dot {
+  @apply w-2 h-2 rounded-full shrink-0;
+}
+.dot-live {
+  @apply bg-ok animate-pulse-slow;
+  box-shadow: 0 0 8px rgb(var(--ok) / 0.7);
+}
+.dot-down {
+  @apply bg-bad;
+  box-shadow: 0 0 8px rgb(var(--bad) / 0.7);
+}
+.dot-wait {
+  @apply bg-warn animate-pulse;
+}
+
+/* ---------------------------------------------------------------- Code */
+
+.code {
+  @apply font-mono text-xs bg-deep-void border border-deep-edge rounded px-1.5 py-0.5 text-ink;
+}
+
+/*
+ * Indeterminate progress: a packet sweeping along a rail. Used for phases with no
+ * meaningful percentage - wrapper detection walks data already in memory - which is
+ * exactly when a frozen progress bar would read as a hang.
+ */
+.rail {
+  @apply relative h-1 w-full overflow-hidden rounded-full bg-deep-edge;
+}
+.rail::after {
+  content: '';
+  @apply absolute inset-y-0 left-0 w-1/3 rounded-full bg-signal;
+  animation: sweep 1.6s ease-in-out infinite;
+}

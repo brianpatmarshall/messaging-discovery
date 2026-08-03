@@ -1,0 +1,28 @@
+# The backend image builds from the repository root (it needs the parent POM and the
+# core module), so everything below would otherwise be shipped into the build context.
+#
+# target/ and node_modules/ are the ones that matter: without them excluded, the context
+# upload alone runs to hundreds of megabytes and a stale host-built JAR can shadow the
+# one produced inside the image.
+
+target/
+*/target/
+node_modules/
+*/node_modules/
+dist/
+*/dist/
+
+.git/
+.gitignore
+.idea/
+*.iml
+
+.env
+*.log
+
+# The frontend has its own build stage with its own context.
+msg-discovery-frontend/
+
+README.md
+docs/
+projects/

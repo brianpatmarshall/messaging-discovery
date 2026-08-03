@@ -1,0 +1,263 @@
+# Messaging Discovery
+
+Reads a Java codebase and works out **which messaging systems it depends on, which files
+define them, which files use them, and what home-grown wrappers sit in between** — then
+stores the whole picture as a Neo4J graph you can query.
+
+Built as a sibling to the Constants Catalog: same shape (Maven multi-module, Neo4J,
+Spring Boot, React), aimed at a different question.
+
+---
+
+## The problem it solves
+
+Grep a fifteen-year-old estate for `activemq` and you will find a dozen files. That number
+is wrong, and it is wrong in the direction that hurts.
+
+The other four hundred files that depend on ActiveMQ reach it through
+`MessageBus`, `QueueHelper`, or `JmsGatewaySupport` — in-house classes written in 2009 to
+"keep the JMS details in one place". Application code calls `publish()` and has genuinely
+no idea what is underneath. No text search connects those files to the broker, because
+they never mention it.
+
+This tool finds the wrapper, then attributes every one of its callers to the broker
+underneath. That single edge is the difference between a migration estimate of "a dozen
+files" and the truth.
+
+```
+OrderService.java  ──USES──▶  MessageBus  ──WRAPS──▶  ActiveMQ
+   (never says "activemq" anywhere)
+```
+
+---
+
+## What it recognises
+
+| System | How it is found |
+|---|---|
+| **ActiveMQ** (Classic & Artemis) | `org.apache.activemq` imports, `ActiveMQConnectionFactory`, `failover:`/`vm://`/`tcp://…:61616`, `spring.activemq.*` |
+| **Kafka** | `org.apache.kafka`, `KafkaTemplate`, `@KafkaListener`, `bootstrap.servers`, `:9092` |
+| **JBossMQ / JBoss Messaging / HornetQ** | `org.jboss.mq`, the `Spy*` client classes, `jnp://…:1099`, `org.jnp.interfaces.NamingContextFactory` |
+| **RabbitMQ** | `com.rabbitmq`, `RabbitTemplate`, `@RabbitListener`, `amqp://`, `:5672` |
+| **IBM MQ** | `com.ibm.mq`, `MQQueueConnectionFactory`, `MQQueueManager`, `:1414` |
+| **Generic JMS** | `javax.jms` / `jakarta.jms` only — real messaging, broker chosen at deploy time by JNDI |
+| **Home-Grown** | In-house classes that hide any of the above behind a local API |
+
+Adding another (Pulsar, Solace, ZeroMQ) means one entry in
+[`SignatureRegistry`](msg-discovery-core/src/main/java/com/boeing/msgdiscovery/signature/SignatureRegistry.java) —
+signatures are data, and no detector code changes.
+
+### It reads more than Java
+
+Half the answer to "which broker does this actually talk to?" is never in the source:
+
+- **`.properties` / `.yml` / `.xml`** — broker URLs, bootstrap servers, JNDI providers,
+  Spring XML bean declarations
+- **`pom.xml` / `build.gradle`** — messaging client dependencies, which is how you find a
+  module that declares `activemq-client` and appears to use nothing
+
+---
+
+## Quick start
+
+```bash
+cp .env.example .env         # set HOST_SRC_PATH to your source tree
+docker compose up -d --build
+```
+
+| | |
+|---|---|
+| UI | http://localhost:3002 |
+| API | http://localhost:9091 |
+| Swagger | http://localhost:9091/swagger-ui.html |
+| Neo4J browser | http://localhost:7475 |
+
+Ports are offset from the Constants Catalog stack so both can run at once.
+
+Open the UI → **Scan** → enter a path **as the backend sees it**. Your source tree is
+mounted at `/src`, so `~/src/my-app` on the host is `/src/my-app` here.
+
+---
+
+## What you get
+
+### Overview
+Per-system cards showing files that define it, files that use it, and — the number that
+matters on a migration — **how much of the usage is insulated behind an in-house wrapper**.
+Systems with no findings are shown at zero on purpose: "no RabbitMQ anywhere" is a
+conclusion, not a gap in the data.
+
+### Queries
+Twenty curated questions, grouped by what you are trying to do. Each shows its Cypher in
+the editor when selected, so the set doubles as a worked tutorial — most people arrive
+unable to write Cypher and leave able to modify it.
+
+- **Inventory** — systems overview, definition sites, who uses what, systems by module
+- **Wrappers** — home-grown wrappers, blast radius, **hidden dependencies**,
+  **leaky abstractions**, wrappers hiding more than one system
+- **Destinations** — all queues & topics, shared destinations, destinations by file
+- **Migration** — legacy JBossMQ footprint, hardcoded broker endpoints, multi-system
+  files, vendor-neutral JMS with no broker identified, declared-but-never-used clients
+- **Evidence** — full audit trail, low-confidence review queue, how findings were proven
+
+The two worth running first:
+
+- **Hidden Dependencies** — files that depend on a broker without ever naming it
+- **Leaky Abstractions** — files that use a wrapper *and* go around it to the vendor API.
+  Each one is a place the abstraction failed, and a file a broker swap would break.
+
+### Topology
+Force-directed view of modules, wrappers and brokers. Dashed green edges mark a dependency
+that runs through a wrapper — the ones a broker change would leave untouched.
+
+### Themes
+Three, switchable from the header and remembered per browser:
+
+- **Signal Ops** — deep indigo, violet primary (default)
+- **British Racing Green** — deep BRG with brass and cream
+- **Drafting Table** — light, for projectors and bright rooms
+
+Every colour resolves through a CSS custom property, so switching repaints the whole app —
+tables, charts and the SVG topology graph — with no re-render. Adding a fourth theme is one
+block in [`index.css`](msg-discovery-frontend/src/index.css) and one entry in
+[`themes.ts`](msg-discovery-frontend/src/theme/themes.ts).
+
+---
+
+## The graph
+
+```cypher
+(:Project)-[:CONTAINS]->(:File)
+
+(:File)-[:DEFINES {confidence, evidenceCount, topEvidence}]->(:MessagingSystem)
+(:File)-[:USES    {confidence, evidenceCount, viaWrapper}  ]->(:MessagingSystem)
+
+(:File)-[:DECLARES]->(:Wrapper)-[:WRAPS]->(:MessagingSystem)
+(:File)-[:USES_WRAPPER {callCount, firstLine}]->(:Wrapper)
+
+(:File)-[:REFERENCES {refCount, firstLine}]->(:Destination)-[:ON]->(:MessagingSystem)
+(:File)-[:HAS_EVIDENCE]->(:Evidence)-[:ABOUT]->(:MessagingSystem)
+```
+
+System ids: `ACTIVEMQ` `KAFKA` `JBOSSMQ` `RABBITMQ` `IBMMQ` `JMS_GENERIC` `HOME_GROWN`
+
+**`viaWrapper`** is the property to know. It marks a file that reaches the broker *only*
+through an in-house abstraction — so it would survive a broker swap untouched.
+
+```cypher
+// Everything a Kafka migration would have to touch by hand
+MATCH (f:File)-[r:USES|DEFINES]->(:MessagingSystem {id:'KAFKA'})
+WHERE r.viaWrapper = false
+RETURN f.path, f.module, type(r), r.confidence
+ORDER BY r.confidence DESC
+```
+
+---
+
+## How detection works
+
+**Two passes over the tree, one parse per file.**
+
+Pass one reads every file and records what it sees, including an index of every name each
+file references. Pass two identifies the in-house wrappers — which cannot be done earlier,
+since a wrapper is defined partly by what its own file contains — and attributes their call
+sites from that index. No file is read twice.
+
+**Attribution is conservative on purpose.** A simple type name resolves in three steps:
+
+1. an explicit import binds it outright (`import javax.jms.Queue`)
+2. the name is distinctive enough to stand alone (`ActiveMQConnectionFactory`)
+3. the name is generic (`Connection`, `Session`, `Message`, `Queue`) and several systems
+   claim it — attributed only when exactly one of those systems is imported in that file.
+   Two claimants and no tiebreak means **we record nothing**.
+
+Step three is where these tools lose people's trust. Report once that the invoice printer
+uses IBM MQ because it has a class called `Message`, and the whole output stops being
+believed. The test fixtures include a control file full of messaging-sounding names that
+has nothing to do with messaging; if it ever shows up in results, the rules have a bug.
+
+**Weak signals need corroboration.** A bare `send()` call or the word "kafka" in a log
+string is held back unless the file is already independently implicated in that system.
+
+**Every finding keeps its receipts.** Each observation is an `(:Evidence)` node with file,
+line, kind and the source text that triggered it. Confidence counts each *kind* of evidence
+once — twenty `send()` calls are one fact about a file, not twenty — with a small capped
+bonus for repetition.
+
+---
+
+## Layout
+
+```
+messaging-discovery/
+├── msg-discovery-core/        # detection engine — no Spring, no HTTP, no Neo4J
+│   ├── model/                 # MessagingSystem, evidence, wrappers, destinations
+│   ├── signature/             # SignatureRegistry — the knowledge base
+│   ├── parser/                # JavaParser AST detector, config & build scanners
+│   ├── wrapper/               # wrapper detection and call-site resolution
+│   └── scanner/               # two-pass orchestration
+├── msg-discovery-backend/     # Spring Boot: scan, query, stats, files
+└── msg-discovery-frontend/    # React + Vite + Tailwind
+```
+
+The core module has no framework dependencies and produces plain records, so it can be
+driven from a test, a CLI, or a build plugin without dragging Spring along.
+
+---
+
+## Building
+
+Requires **JDK 25** and Maven 3.9+.
+
+```bash
+JAVA_HOME=/path/to/jdk-25 mvn clean verify
+```
+
+Java 25 is used because the toolchain has caught up: `maven-compiler-plugin` 3.14 emits
+`release 25` cleanly, Lombok 1.18.42 handles the new javac internals, and Spring Boot 3.5
+runs on it. To drop to 21, set `<java.version>` in the parent POM — nothing else depends on
+the level.
+
+> Lombok is declared through `<annotationProcessorPaths>` rather than left on the
+> classpath. From JDK 23 javac no longer runs processors it merely finds there, and
+> without the explicit path `@Slf4j` silently stops generating loggers.
+
+Frontend:
+
+```bash
+cd msg-discovery-frontend
+npm install
+npm run dev        # http://localhost:3002, proxies /api to :9091
+```
+
+---
+
+## Tuning detection
+
+Everything is in
+[`SignatureRegistry`](msg-discovery-core/src/main/java/com/boeing/msgdiscovery/signature/SignatureRegistry.java):
+package prefixes, type names, annotations, broker-URL patterns, config keys and build
+coordinates. If your estate uses an in-house broker on a non-standard port, add the port
+pattern there and it is picked up everywhere.
+
+Wrapper detection is scored in
+[`WrapperDetector`](msg-discovery-core/src/main/java/com/boeing/msgdiscovery/wrapper/WrapperDetector.java).
+A type qualifies when it is declared in the scanned project, shows messaging evidence
+inside it, and exposes a messaging-shaped API. Naming conventions contribute but never
+decide alone: `MessageFormatter` is not a wrapper, and a class called `Dispatcher` holding
+a `Session` field is one regardless of what it is called.
+
+If a scan reports too much or too little, start with the **Review Queue: Low Confidence**
+query — it lists exactly the findings resting on thin evidence.
+
+---
+
+## Security notes
+
+- Both query paths are read-only: writes are rejected by pattern *and* the Neo4J session
+  itself runs in `AccessMode.READ`, so a clause the pattern missed still cannot modify
+  anything.
+- The file viewer normalises a path **before** checking it against the allowed roots.
+  Checking first would let `/src/../etc/passwd` through a prefix test. Roots are set by
+  `FILES_ALLOWED_ROOTS`.
+- Source trees are mounted **read-only**. This tool only ever reads the code it audits.

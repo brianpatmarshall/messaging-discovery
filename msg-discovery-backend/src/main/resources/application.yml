@@ -1,0 +1,68 @@
+# Messaging Discovery - Backend Configuration
+# ===========================================
+# Every value can be overridden by an environment variable using Spring Boot's
+# relaxed binding, e.g. NEO4J_URI for neo4j.uri.
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: msg-discovery-backend
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+      indent-output: false
+    default-property-inclusion: non_null
+
+  # A scan of a large monorepo runs on one of these threads for several minutes while
+  # SSE frames stream out. The pool only needs to be big enough for concurrent scans.
+  task:
+    execution:
+      pool:
+        core-size: 2
+        max-size: 4
+        queue-capacity: 16
+
+# Neo4J
+# -----
+# Defaults assume the docker-compose stack. Auth is disabled there, so username and
+# password are empty and the driver connects unauthenticated.
+neo4j:
+  uri: ${NEO4J_URI:bolt://localhost:7687}
+  username: ${NEO4J_USERNAME:}
+  password: ${NEO4J_PASSWORD:}
+
+# Files
+# -----
+# Which directories the file viewer may read from. This is a security boundary, not a
+# convenience setting: anything under these roots is readable through the API.
+# In Docker the host source tree is mounted at /src.
+files:
+  allowed-roots: ${FILES_ALLOWED_ROOTS:/src,/srv,/projects,/workspace}
+
+logging:
+  level:
+    root: INFO
+    com.boeing.msgdiscovery: DEBUG
+    org.neo4j.driver: WARN
+
+# Swagger UI at /swagger-ui.html, spec at /v3/api-docs
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    display-request-duration: true
+    filter: true
+    # Point "Try it out" at the published host port rather than the container's 8080.
+    server-url: ${SPRINGDOC_SERVER_URL:http://localhost:9091}
+
+# No Actuator here on purpose. GET /api/stats/health already reports Neo4J connectivity
+# and the current file count, which is what both the header indicator and the container
+# healthcheck need. Pulling in spring-boot-starter-actuator for a second, less specific
+# health endpoint would add surface without adding an answer.
+
