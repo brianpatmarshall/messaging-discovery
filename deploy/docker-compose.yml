@@ -1,0 +1,101 @@
+# Messaging Discovery — deployment stack
+# ======================================
+# This file ships inside the deployment bundle. It differs from the development
+# docker-compose.yml in one important way: it references pre-built images rather than
+# `build:` contexts, because the bundle contains no source tree.
+#
+#   ./run.sh            load the images and start everything
+#   ./run.sh logs       follow logs
+#   ./run.sh stop       stop the stack
+#
+# Configuration lives in .env next to this file. run.sh creates it from .env.example
+# on first run.
+
+services:
+
+  neo4j:
+    image: neo4j:5.15-community
+    container_name: msg-discovery-neo4j
+    restart: unless-stopped
+    ports:
+      # Bound to BIND_ADDRESS (default 127.0.0.1) so the database is not exposed to the
+      # network by accident. The app reaches it over the compose network regardless.
+      - "${BIND_ADDRESS:-127.0.0.1}:${NEO4J_HTTP_PORT:-7475}:7474"
+      - "${BIND_ADDRESS:-127.0.0.1}:${NEO4J_BOLT_PORT:-7688}:7687"
+    environment:
+      - NEO4J_AUTH=${NEO4J_AUTH:-none}
+      - NEO4J_server_memory_heap_initial__size=${NEO4J_HEAP:-512m}
+      - NEO4J_server_memory_heap_max__size=${NEO4J_HEAP_MAX:-2G}
+      - NEO4J_server_memory_pagecache_size=${NEO4J_PAGECACHE:-512m}
+    volumes:
+      - neo4j_data:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - msg-discovery
+
+  backend:
+    image: ${IMAGE_PREFIX:-messaging-discovery}-backend:${VERSION:-latest}
+    container_name: msg-discovery-backend
+    restart: unless-stopped
+    ports:
+      # Also loopback-only by default: the frontend proxies /api internally, so the
+      # backend port only needs publishing if you want to hit the API directly.
+      - "${BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-9091}:8080"
+    environment:
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USERNAME=${NEO4J_USERNAME:-}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-}
+      # Everything the file viewer is allowed to read. Widening this widens what the API
+      # will serve, so keep it to the mounts below.
+      - FILES_ALLOWED_ROOTS=/src
+      # Makes Swagger's "Try it out" target the VM rather than the reader's laptop.
+      - SPRINGDOC_SERVER_URL=${PUBLIC_URL:-http://localhost:3002}
+      - JAVA_TOOL_OPTIONS=${BACKEND_JAVA_OPTS:-}
+    volumes:
+      # Read-only. This tool only ever reads the code it audits.
+      - ${SCAN_PATH:?set SCAN_PATH in .env to the code you want to scan}:/src:ro
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/api/stats/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    networks:
+      - msg-discovery
+
+  frontend:
+    image: ${IMAGE_PREFIX:-messaging-discovery}-frontend:${VERSION:-latest}
+    container_name: msg-discovery-frontend
+    restart: unless-stopped
+    ports:
+      # The only port that normally needs to be reachable. Defaults to all interfaces
+      # so you can browse it from your laptop; set FRONTEND_BIND=127.0.0.1 and use an
+      # SSH tunnel if the VM is exposed to an untrusted network.
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-3002}:80"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - msg-discovery
+
+networks:
+  msg-discovery:
+    driver: bridge
+
+volumes:
+  neo4j_data:
+  neo4j_logs:

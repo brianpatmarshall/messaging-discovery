@@ -12,15 +12,21 @@ import CypherBar from './CypherBar'
  */
 export default function Layout() {
   return (
-    <div className="min-h-screen flex flex-col bg-deep-void grid-backdrop">
-      <Header />
-      <div className="flex flex-1 min-h-0">
-        <Sidebar />
-        <main className="flex-1 min-w-0 overflow-y-auto px-6 py-6">
+    <div className="min-h-screen flex flex-col bg-deep-void grid-backdrop print:block print:bg-white">
+      <div className="print:hidden">
+        <Header />
+      </div>
+      <div className="flex flex-1 min-h-0 print:block">
+        <div className="print:hidden">
+          <Sidebar />
+        </div>
+        <main className="flex-1 min-w-0 overflow-y-auto px-6 py-6 print:overflow-visible print:p-0">
           <Outlet />
         </main>
       </div>
-      <CypherBar />
+      <div className="print:hidden">
+        <CypherBar />
+      </div>
     </div>
   )
 }

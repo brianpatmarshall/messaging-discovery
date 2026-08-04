@@ -297,3 +297,85 @@ textarea {
   @apply absolute inset-y-0 left-0 w-1/3 rounded-full bg-signal;
   animation: sweep 1.6s ease-in-out infinite;
 }
+
+/*
+ * ============================================================================
+ * PRINT
+ * ============================================================================
+ *
+ * The report is meant to leave the tool — attached to a ticket, pasted into a review,
+ * printed for a meeting. A dark theme on paper wastes toner and reads badly, so printing
+ * forces the light palette regardless of which theme is on screen.
+ *
+ * Forcing it here rather than asking the user to switch themes first means "Print / PDF"
+ * does the right thing on the first click.
+ */
+@media print {
+  :root {
+    --void:  255 255 255;
+    --base:  255 255 255;
+    --panel: 255 255 255;
+    --raise: 248 249 251;
+    --edge:  203 209 219;
+
+    --signal:        76 29 149;
+    --signal-bright: 60 20 120;
+    --signal-dim:    124 58 237;
+
+    --ink-bright: 10 12 20;
+    --ink:        30 35 50;
+    --ink-dim:    75 85 105;
+    --ink-faint:  110 120 140;
+
+    --ok:   21 110 55;
+    --warn: 140 85 5;
+    --bad:  165 25 50;
+
+    --sys-amber:  140 85 5;
+    --sys-violet: 88 28 190;
+    --sys-ember:  160 55 25;
+    --sys-coral:  165 25 50;
+    --sys-sky:    5 90 140;
+    --sys-steel:  70 80 105;
+    --sys-lime:   45 115 25;
+
+    --grid-alpha: 0;
+    --shadow-panel: none;
+    --shadow-glow: none;
+    --shadow-glow-soft: none;
+  }
+
+  body {
+    background: #fff !important;
+    font-size: 10pt;
+  }
+
+  /* Panels become plain ruled boxes; a card shadow is meaningless on paper. */
+  .panel {
+    border: 1px solid rgb(var(--edge));
+    border-radius: 4px;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  /* Table headers repeat across pages, so a long file list stays readable. */
+  .data-table thead {
+    display: table-header-group;
+  }
+  .data-table th {
+    position: static;
+  }
+
+  /* Don't strand a section heading at the foot of a page. */
+  h1, h2, h3 {
+    break-after: avoid;
+  }
+
+  a[href]::after {
+    content: '';
+  }
+
+  @page {
+    margin: 14mm;
+  }
+}

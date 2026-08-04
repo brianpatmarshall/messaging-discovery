@@ -1,4 +1,4 @@
-# Messaging Discovery
+:# Messaging Discovery
 
 Reads a Java codebase and works out **which messaging systems it depends on, which files
 define them, which files use them, and what home-grown wrappers sit in between** — then
@@ -65,6 +65,9 @@ cp .env.example .env         # set HOST_SRC_PATH to your source tree
 docker compose up -d --build
 ```
 
+That is the whole thing. **You do not need `npm run dev`** — the frontend is compiled into
+an nginx image and served by the `frontend` container.
+
 | | |
 |---|---|
 | UI | http://localhost:3002 |
@@ -76,6 +79,38 @@ Ports are offset from the Constants Catalog stack so both can run at once.
 
 Open the UI → **Scan** → enter a path **as the backend sees it**. Your source tree is
 mounted at `/src`, so `~/src/my-app` on the host is `/src/my-app` here.
+
+### Working on the frontend
+
+Only when you want hot reload. Stop the frontend container first — otherwise Vite finds
+3002 taken, **silently falls back to 3003**, and you end up editing code while looking at
+the stale container build on 3002:
+
+```bash
+docker compose stop frontend        # free port 3002
+cd msg-discovery-frontend
+npm install                         # first time only
+npm run dev                         # http://localhost:3002, hot reload
+```
+
+Vite proxies `/api` to the backend container on `:9091`, so Neo4J and the backend keep
+running in Docker. Point it elsewhere with `VITE_API_TARGET=http://host:port npm run dev`.
+
+To go back:
+
+```bash
+docker compose start frontend
+```
+
+### Working on the backend
+
+```bash
+docker compose stop backend
+mvn -pl msg-discovery-backend -am spring-boot:run     # needs Neo4J on 7688
+```
+
+The container publishes a debug port on `5006` if you would rather attach to it than run
+it locally.
 
 ---
 
@@ -109,6 +144,26 @@ The two worth running first:
 ### Topology
 Force-directed view of modules, wrappers and brokers. Dashed green edges mark a dependency
 that runs through a wrapper — the ones a broker change would leave untouched.
+
+### Report
+A document you can hand to a developer. For every system: the files that **define** it and
+the files that **use** it, with the detail needed to act without reopening the tool —
+module, fully qualified name, whether access is direct or via a wrapper, the queues and
+topics named, and the line numbers behind each finding.
+
+It ends with the part people act on: files that bypass their own wrapper, hardcoded broker
+endpoints, and files touching more than one system.
+
+Filter by system (`Kafka`, `ActiveMQ`, `Home-Grown`, …), set a minimum confidence, and
+toggle line-level evidence. Then **copy as Markdown**, **download `.md`**, or **print to
+PDF** — printing forces the light palette regardless of the active theme, so a dark theme
+never lands on paper.
+
+```bash
+# Same report from the API
+curl 'localhost:9091/api/report?systems=KAFKA,ACTIVEMQ,HOME_GROWN'          # JSON
+curl 'localhost:9091/api/report/markdown?systems=KAFKA,ACTIVEMQ' -O -J      # Markdown
+```
 
 ### Themes
 Three, switchable from the header and remembered per browser:
@@ -186,6 +241,41 @@ bonus for repetition.
 
 ---
 
+## Deploying to a VM
+
+`scripts/package.sh` builds a single tarball you can `scp` anywhere. **The target host
+needs only Docker** — no JDK, no Maven, no Node, and no access to Maven Central, npm or
+Docker Hub, because all three images travel inside the bundle.
+
+```bash
+./scripts/package.sh                  # -> dist/msg-discovery-<version>.tar.gz  (~500 MB)
+./scripts/package.sh --java 25        # build the backend image on JDK 25
+./scripts/package.sh --version 1.0    # tag the images and name the bundle
+```
+
+Then:
+
+```bash
+scp dist/msg-discovery-<version>.tar.gz you@vm:~/
+ssh you@vm
+tar xzf msg-discovery-<version>.tar.gz && cd msg-discovery-<version>
+
+./run.sh              # writes .env, then stops and tells you to edit it
+$EDITOR .env          # set SCAN_PATH to the code you want to scan on the VM
+./run.sh              # loads images and starts; prints the URL when healthy
+```
+
+Only the UI port is published to the network. The backend API and Neo4J bind to loopback,
+because Neo4J ships with authentication off — fine while nothing outside the host can reach
+it, and not fine otherwise. For an untrusted network, set `FRONTEND_BIND=127.0.0.1` and use
+an SSH tunnel.
+
+`run.sh` also handles `stop`, `restart`, `logs`, `status` and `destroy`. Full instructions,
+sizing and troubleshooting ship inside the bundle as `README.md` (source:
+[`deploy/DEPLOY.md`](deploy/DEPLOY.md)).
+
+---
+
 ## Layout
 
 ```
@@ -196,8 +286,10 @@ messaging-discovery/
 │   ├── parser/                # JavaParser AST detector, config & build scanners
 │   ├── wrapper/               # wrapper detection and call-site resolution
 │   └── scanner/               # two-pass orchestration
-├── msg-discovery-backend/     # Spring Boot: scan, query, stats, files
-└── msg-discovery-frontend/    # React + Vite + Tailwind
+├── msg-discovery-backend/     # Spring Boot: scan, query, stats, files, report
+├── msg-discovery-frontend/    # React + Vite + Tailwind
+├── deploy/                    # what goes inside a deployment bundle
+└── scripts/package.sh         # builds dist/msg-discovery-<version>.tar.gz
 ```
 
 The core module has no framework dependencies and produces plain records, so it can be
@@ -207,16 +299,30 @@ driven from a test, a CLI, or a build plugin without dragging Spring along.
 
 ## Building
 
-Requires **JDK 25** and Maven 3.9+.
+Requires **JDK 21+** and Maven 3.9+. Targets Java 21 by default.
 
 ```bash
-JAVA_HOME=/path/to/jdk-25 mvn clean verify
+mvn clean verify                        # works on any JDK 21 or newer
 ```
 
-Java 25 is used because the toolchain has caught up: `maven-compiler-plugin` 3.14 emits
-`release 25` cleanly, Lombok 1.18.42 handles the new javac internals, and Spring Boot 3.5
-runs on it. To drop to 21, set `<java.version>` in the parent POM — nothing else depends on
-the level.
+### Building for Java 25
+
+Nothing in this codebase uses a language feature or API newer than 21, so 21 is the
+default — it is the lowest JDK the source needs and the one most likely to be installed.
+Java 25 is a one-flag opt-in, and both are verified against a full build, all tests, and
+the running stack:
+
+```bash
+mvn -Djava.version=25 clean verify         # local build
+JAVA_VERSION=25 docker compose up -d --build   # whole stack
+```
+
+or put `JAVA_VERSION=25` in `.env`. The Dockerfile takes the same value as a build arg and
+uses it for both the builder and the runtime image, so the two never drift apart.
+
+`<release>` is used rather than `source`/`target`, so the compiler actively rejects any API
+newer than the target — which is what keeps the 21 compatibility claim honest rather than
+aspirational.
 
 > Lombok is declared through `<annotationProcessorPaths>` rather than left on the
 > classpath. From JDK 23 javac no longer runs processors it merely finds there, and

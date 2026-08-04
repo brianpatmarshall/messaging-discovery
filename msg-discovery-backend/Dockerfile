@@ -1,12 +1,21 @@
 # Messaging Discovery Backend
 # ===========================
-# Two-stage build: Maven + JDK 25 to compile, JRE 25 to run.
+# Two-stage build: Maven + JDK to compile, matching JRE to run.
+# The JDK is set by the JAVA_VERSION build arg (default 21; 25 also verified).
 #
 # Build context is the repository root (see docker-compose.yml), because the backend
 # module needs the parent POM and the core module alongside it.
 
+# JDK to build and run with. Declared before the first FROM so it is in scope for
+# every stage. Defaults to 21, matching the POM; override for a newer runtime:
+#     JAVA_VERSION=25 docker compose build
+ARG JAVA_VERSION=21
+
 # ---------------------------------------------------------------- build
-FROM maven:3.9-eclipse-temurin-25 AS builder
+FROM maven:3.9-eclipse-temurin-${JAVA_VERSION} AS builder
+
+# ARGs do not cross FROM boundaries; re-declare to use it inside the stage.
+ARG JAVA_VERSION
 
 WORKDIR /build
 
@@ -30,10 +39,10 @@ COPY msg-discovery-backend/src ./msg-discovery-backend/src
 # so they are worth keeping in the image build - a detector regression fails here rather
 # than silently shipping.
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B clean package -pl msg-discovery-backend -am
+    mvn -B clean package -pl msg-discovery-backend -am -Djava.version=${JAVA_VERSION}
 
 # ---------------------------------------------------------------- runtime
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:${JAVA_VERSION}-jre
 
 WORKDIR /app
 

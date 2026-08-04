@@ -8,6 +8,8 @@ import type {
   ScanResponse,
   StatsResponse,
   TopologyResponse,
+  ReportOptions,
+  ReportResponse,
 } from '../types'
 
 /*
@@ -83,6 +85,37 @@ export async function getHealth(): Promise<HealthResponse> {
 
 export async function getFileContent(path: string): Promise<FileContentResponse> {
   const { data } = await api.get<FileContentResponse>('/files/content', { params: { path } })
+  return data
+}
+
+/* ------------------------------------------------------------------ Report */
+
+function reportParams(options: ReportOptions): Record<string, string> {
+  const params: Record<string, string> = {
+    minConfidence: String(options.minConfidence),
+    includeEvidence: String(options.includeEvidence),
+  }
+  // Omit the parameter entirely when nothing is selected: the backend reads that as
+  // "every system", which is the sensible default for an unfiltered report.
+  if (options.systems.length > 0) {
+    params.systems = options.systems.join(',')
+  }
+  return params
+}
+
+export async function getReport(options: ReportOptions): Promise<ReportResponse> {
+  const { data } = await api.get<ReportResponse>('/report', { params: reportParams(options) })
+  return data
+}
+
+/** Markdown is rendered server-side so the copy, the download and the API all agree. */
+export async function getReportMarkdown(options: ReportOptions): Promise<string> {
+  const { data } = await api.get<string>('/report/markdown', {
+    params: { ...reportParams(options), download: 'false' },
+    // Without this Axios sees Markdown tables and tries to parse them as JSON.
+    responseType: 'text',
+    transformResponse: [(value) => value],
+  })
   return data
 }
 

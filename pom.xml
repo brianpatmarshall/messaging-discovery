@@ -24,16 +24,27 @@
 
     <properties>
         <!--
-            Java 25. It is an LTS release and the toolchain around it has caught up:
-            maven-compiler-plugin 3.14.x emits release 25 cleanly, Lombok 1.18.42 handles
-            the new javac internals, and Spring Boot 3.5.x runs on it. Using `release`
-            rather than source/target so the compiler also checks we do not reach for APIs
-            that did not exist in the target version.
+            Build target: Java 21.
 
-            To drop back to 21, set java.version below - nothing else in the build
-            depends on the level.
+            21 rather than 25 because it is the lowest JDK this source needs and the one
+            most likely to be installed. A default of 25 fails a plain `mvn compile` on a
+            21 toolchain with "release version 25 not supported", which is a poor first
+            experience and tells you nothing about where the 25 came from.
+
+            Nothing here uses a language feature or API newer than 21 - records, text
+            blocks, pattern matching and `case null` in switch are all 21 or earlier.
+            Both levels are verified: full build, tests and running stack.
+
+            To build for 25 instead:
+
+                mvn -Djava.version=25 clean verify
+                JAVA_VERSION=25 docker compose build
+
+            `release` is used rather than source/target so javac actively rejects any API
+            newer than the target, which keeps that compatibility claim enforced by the
+            build rather than by good intentions.
         -->
-        <java.version>25</java.version>
+        <java.version>21</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 

@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, Radar, TerminalSquare, Share2 } from 'lucide-react'
+import { LayoutDashboard, Radar, TerminalSquare, Share2, FileText } from 'lucide-react'
 import clsx from 'clsx'
 
 const NAV = [
@@ -7,6 +7,7 @@ const NAV = [
   { to: '/scan', icon: Radar, label: 'Scan', hint: 'Sweep a codebase' },
   { to: '/query', icon: TerminalSquare, label: 'Queries', hint: 'Ask the graph' },
   { to: '/topology', icon: Share2, label: 'Topology', hint: 'See the wiring' },
+  { to: '/report', icon: FileText, label: 'Report', hint: 'Hand to a developer' },
 ]
 
 export default function Sidebar() {

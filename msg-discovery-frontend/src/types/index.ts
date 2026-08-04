@@ -194,3 +194,135 @@ export interface HealthResponse {
   fileCount?: number
   error?: string
 }
+
+/* ------------------------------------------------------------------ Report */
+
+export interface ReportEvidence {
+  kind: string
+  role: string
+  detail: string
+  line: number
+  snippet: string
+}
+
+export interface ReportFileEntry {
+  path: string
+  fileName: string
+  module: string
+  fqn: string
+  packageName: string
+  fileType: string
+  confidence: number
+  /** "direct" or "via wrapper" — decides whether a broker change touches this file. */
+  access: string
+  viaWrappers: string[]
+  topEvidence: string
+  evidence: ReportEvidence[]
+  destinations: string[]
+}
+
+export interface ReportDestination {
+  name: string
+  kind: string
+  referencedByFiles: number
+  modules: string[]
+}
+
+export interface ReportSystem {
+  system: string
+  displayName: string
+  vendor: string
+  category: string
+  colorKey: ColorKey
+  description: string
+  definingCount: number
+  usingCount: number
+  viaWrapperCount: number
+  definingFiles: ReportFileEntry[]
+  usingFiles: ReportFileEntry[]
+  destinations: ReportDestination[]
+}
+
+export interface ReportDependent {
+  path: string
+  fileName: string
+  module: string
+  callCount: number
+  firstLine: number
+}
+
+export interface ReportWrapper {
+  fqn: string
+  simpleName: string
+  kind: string
+  path: string
+  module: string
+  confidence: number
+  wraps: string[]
+  apiMethods: string[]
+  dependentCount: number
+  dependents: ReportDependent[]
+}
+
+export interface ReportEndpoint {
+  system: string
+  endpoint: string
+  fileName: string
+  fileType: string
+  module: string
+  line: number
+  path: string
+}
+
+export interface ReportHotspot {
+  path: string
+  fileName: string
+  module: string
+  systems: string[]
+}
+
+export interface ReportLeak {
+  path: string
+  fileName: string
+  module: string
+  system: string
+  wrapper: string
+  directUsage: string
+}
+
+export interface ReportSummary {
+  systemsCovered: number
+  definingFiles: number
+  usingFiles: number
+  viaWrapperFiles: number
+  wrappers: number
+  destinations: number
+  modules: number
+  hardcodedEndpoints: number
+  multiSystemFiles: number
+  leakyAbstractions: number
+}
+
+export interface ReportProject {
+  name: string
+  rootPath: string
+  scannedAt: string
+  filesWithFindings: number
+}
+
+export interface ReportResponse {
+  generatedAt: string
+  projects: ReportProject[]
+  summary: ReportSummary
+  systems: ReportSystem[]
+  wrappers: ReportWrapper[]
+  hardcodedEndpoints: ReportEndpoint[]
+  multiSystemFiles: ReportHotspot[]
+  leakyAbstractions: ReportLeak[]
+}
+
+export interface ReportOptions {
+  systems: string[]
+  minConfidence: number
+  includeEvidence: boolean
+}

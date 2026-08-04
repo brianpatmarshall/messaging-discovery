@@ -58,6 +58,10 @@ services:
     build:
       context: .
       dockerfile: msg-discovery-backend/Dockerfile
+      args:
+        # Defaults to 21, the lowest JDK this source needs. Set JAVA_VERSION=25 in
+        # .env to build and run on 25 instead; both are verified.
+        JAVA_VERSION: ${JAVA_VERSION:-21}
     container_name: msg-discovery-backend
     ports:
       - "9091:8080"
