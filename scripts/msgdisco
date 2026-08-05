@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+#
+# Messaging Discovery — command line client
+# =========================================
+# Scan a codebase and pull reports without opening the UI.
+#
+#   msgdisco scan ~/src/java/my-app                    scan, print the summary
+#   msgdisco scan ~/src/java/my-app --stream           same, with live progress
+#   msgdisco report -o report.md                       full report as Markdown
+#   msgdisco report --systems KAFKA,ACTIVEMQ -o k.md   only those systems
+#   msgdisco report --json --min-confidence 45         JSON, weak findings dropped
+#   msgdisco stats                                     what is currently in the graph
+#   msgdisco clear ~/src/java/my-app                   drop one project's results
+#
+# This drives the REST API of the running compose stack rather than scanning
+# locally. That is deliberate: the report is assembled with Cypher against the
+# Neo4J graph (see ReportService), so going through the API is what keeps the
+# CLI, the UI and the query console from ever disagreeing about a number.
+#
+#   docker compose up -d          must be running first
+#
+# Paths are given as you see them on this host. The backend sees your source
+# tree mounted at /src, so ~/src/java/my-app is translated to /src/my-app using
+# HOST_SRC_PATH from .env. A path already starting with /src is passed through
+# untouched, for when you would rather think in the backend's terms.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+
+BOLD=$'\033[1m'; DIM=$'\033[2m'; RED=$'\033[31m'; GREEN=$'\033[32m'; OFF=$'\033[0m'
+say()  { printf '%s==>%s %s\n' "$BOLD" "$OFF" "$*"; }
+warn() { printf '%s==>%s %s\n' "$RED" "$OFF" "$*" >&2; }
+die()  { warn "$*"; exit 1; }
+
+# Colour is noise when the output is being piped or redirected.
+[[ -t 1 ]] || { BOLD=""; DIM=""; RED=""; GREEN=""; OFF=""; }
+
+command -v curl >/dev/null || die "curl is required but not installed."
+command -v jq   >/dev/null || die "jq is required but not installed. 'sudo apt install jq'"
+
+# ---------------------------------------------------------------- config
+
+# Override the backend location for a stack on non-default ports.
+API=${MSGDISCO_API:-http://localhost:9091}
+
+# HOST_SRC_PATH tells us what your source tree is called on this side of the
+# bind mount. Sourcing .env wholesale would drag in Neo4J credentials we have no
+# use for, so pull out the one line that matters.
+HOST_SRC_PATH=""
+if [[ -f $ROOT/.env ]]; then
+    HOST_SRC_PATH=$(grep -E '^[[:space:]]*HOST_SRC_PATH=' "$ROOT/.env" | tail -1 | cut -d= -f2- | tr -d '"'"'"'' || true)
+fi
+
+# ---------------------------------------------------------------- helpers
+
+usage() {
+    sed -n '3,25p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+# Fail early and clearly when the stack is down, rather than letting every
+# command produce its own flavour of connection error.
+require_api() {
+    curl -fsS --max-time 5 "$API/api/stats/health" >/dev/null 2>&1 || die \
+"Cannot reach the backend at $API.
+
+  Start the stack:   docker compose up -d
+  Check it:          docker compose ps
+  Different port:    MSGDISCO_API=http://host:port $(basename "$0") ..."
+}
+
+# Host path -> the path the backend will see. The backend cannot resolve a host
+# path, and a scan of a path it cannot see fails with a message that does not
+# obviously mean "you forgot the mount", so translate up front.
+to_container_path() {
+    local p=$1
+
+    # Already expressed backend-side.
+    [[ $p == /src || $p == /src/* ]] && { printf '%s' "$p"; return; }
+
+    [[ -e $p ]] || die "No such path: $p"
+    p=$(realpath "$p")
+
+    [[ -n $HOST_SRC_PATH ]] || die \
+"HOST_SRC_PATH is not set in .env, so '$1' cannot be translated to a path the
+backend can see. Set it to the root of your source tree, or pass the container
+path directly (e.g. /src/my-app)."
+
+    local root
+    root=$(realpath "$HOST_SRC_PATH" 2>/dev/null || printf '%s' "$HOST_SRC_PATH")
+
+    if [[ $p == "$root" ]]; then
+        printf '/src'
+    elif [[ $p == "$root"/* ]]; then
+        printf '/src%s' "${p#"$root"}"
+    else
+        die \
+"'$p' is outside HOST_SRC_PATH ($HOST_SRC_PATH), so the backend has no view of it.
+
+The container only has the one bind mount. Either move the project under
+$HOST_SRC_PATH, or change HOST_SRC_PATH in .env and 'docker compose up -d' again."
+    fi
+}
+
+# The scan summary, as a block rather than raw JSON. Field names track
+# ScanResponse; a rename there shows up here as an empty column, not a crash.
+print_scan_summary() {
+    jq -r --arg bold "$BOLD" --arg dim "$DIM" --arg off "$OFF" '
+        "\($bold)\(.projectName)\($off)  \(.projectPath)",
+        "  scanned in \(.durationMillis / 1000 | .*10 | round / 10)s",
+        "",
+        "  files      \(.javaFilesScanned) java, \(.configFilesScanned) config, \(.buildFilesScanned) build",
+        "  findings   \(.filesWithFindings) files, \(.evidenceCount) observations, \(.linkCount) links",
+        "  wrappers   \(.wrapperCount) found, \(.wrapperUsageCount) call sites",
+        "  queues     \(.destinationCount) distinct destinations",
+        "",
+        "\($dim)  system            defines  uses  via wrapper\($off)",
+        (.systems[]
+          | select(.definingFiles + .usingFiles > 0)
+          | "  \(.displayName | . + "                " | .[0:16])  \(.definingFiles | tostring | "     " + . | .[-5:])  \(.usingFiles | tostring | "    " + . | .[-4:])  \(.viaWrapperFiles | tostring | "          " + . | .[-10:])")
+    '
+}
+
+# ---------------------------------------------------------------- scan
+
+cmd_scan() {
+    local path="" clear_first=true stream=false as_json=false
+
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --no-clear) clear_first=false; shift ;;
+            --stream)   stream=true; shift ;;
+            --json)     as_json=true; shift ;;
+            -h|--help)  usage ;;
+            -*)         die "Unknown option for scan: $1" ;;
+            *)          path=$1; shift ;;
+        esac
+    done
+
+    [[ -n $path ]] || die "Usage: $(basename "$0") scan <path> [--stream] [--no-clear] [--json]"
+    require_api
+
+    local target
+    target=$(to_container_path "$path")
+
+    if $stream; then
+        say "Scanning $target ${DIM}(streaming)${OFF}"
+        stream_scan "$target" "$clear_first" "$as_json"
+        return
+    fi
+
+    say "Scanning $target"
+    printf '%s    a large estate can take several minutes; --stream shows progress%s\n' "$DIM" "$OFF"
+
+    local body
+    body=$(jq -nc --arg p "$target" --argjson c "$clear_first" \
+        '{projectPath: $p, clearFirst: $c}')
+
+    local out
+    out=$(curl -sS -X POST "$API/api/scan" \
+        -H 'Content-Type: application/json' -d "$body") \
+        || die "Scan request failed."
+
+    finish_scan "$out" "$as_json"
+}
+
+# The SSE endpoint, read line by line. Progress frames are already throttled
+# server-side to roughly 12/s, so this stays readable without extra rate limiting.
+stream_scan() {
+    local target=$1 clear_first=$2 as_json=$3
+    local url="$API/api/scan/stream?projectPath=$target&clearFirst=$clear_first"
+    local result="" line payload
+
+    while IFS= read -r line; do
+        [[ $line == data:* ]] || continue
+        payload=${line#data:}
+        payload=${payload# }
+        [[ -n $payload ]] || continue
+
+        # A frame carrying .result is the terminal 'complete' event.
+        if jq -e 'has("result") and .result != null' >/dev/null 2>&1 <<<"$payload"; then
+            result=$(jq -c '.result' <<<"$payload")
+            break
+        fi
+
+        if jq -e '.error != null' >/dev/null 2>&1 <<<"$payload"; then
+            [[ -t 1 ]] && printf '\r\033[K'
+            die "$(jq -r '.error' <<<"$payload")"
+        fi
+
+        # Overwrite one line rather than scrolling thousands of filenames past.
+        if [[ -t 1 ]]; then
+            printf '\r\033[K  %s' "$(jq -r '
+                "\(.phase // "working")  \(.fileIndex)/\(.totalFiles)  " +
+                "\(.filesWithFindings) hits  \(.wrappersFound) wrappers  " +
+                "\(.fileName // "")"' <<<"$payload" | cut -c1-100)"
+        fi
+    done < <(curl -sS -N "$url")
+
+    [[ -t 1 ]] && printf '\r\033[K'
+    [[ -n $result ]] || die "Stream ended without a result. Check 'docker compose logs backend'."
+
+    finish_scan "$result" "$as_json"
+}
+
+# Shared tail of both scan paths: honour --json, report failure, set exit status.
+finish_scan() {
+    local out=$1 as_json=$2
+
+    jq -e . >/dev/null 2>&1 <<<"$out" || die "Backend returned something that is not JSON:"$'\n'"$out"
+
+    if $as_json; then
+        jq . <<<"$out"
+    else
+        print_scan_summary <<<"$out"
+    fi
+
+    if [[ $(jq -r '.success' <<<"$out") != true ]]; then
+        warn "Scan failed: $(jq -r '.message // "no message"' <<<"$out")"
+        exit 1
+    fi
+
+    $as_json || say "${GREEN}Done.${OFF} Report it with: $(basename "$0") report -o report.md"
+}
+
+# ---------------------------------------------------------------- report
+
+cmd_report() {
+    local systems="" min_conf=0 evidence=true as_json=false out=""
+
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --systems)         systems=${2:?--systems needs a value}; shift 2 ;;
+            --systems=*)       systems=${1#*=}; shift ;;
+            --min-confidence)  min_conf=${2:?--min-confidence needs a value}; shift 2 ;;
+            --min-confidence=*) min_conf=${1#*=}; shift ;;
+            --no-evidence)     evidence=false; shift ;;
+            --json)            as_json=true; shift ;;
+            -o|--out)          out=${2:?-o needs a filename}; shift 2 ;;
+            -o=*|--out=*)      out=${1#*=}; shift ;;
+            -h|--help)         usage ;;
+            *)                 die "Unknown option for report: $1" ;;
+        esac
+    done
+
+    require_api
+
+    # Built as an array so a system list with spaces cannot split the URL.
+    local -a q=("minConfidence=$min_conf" "includeEvidence=$evidence")
+    [[ -n $systems ]] && q+=("systems=$systems")
+
+    local path='/api/report' accept='application/json'
+    if ! $as_json; then
+        # download=false: we are choosing the filename here, not obeying
+        # Content-Disposition, so the attachment header is only in the way.
+        path='/api/report/markdown'
+        accept='text/markdown'
+        q+=("download=false")
+    fi
+
+    local url="$API$path?$(IFS='&'; printf '%s' "${q[*]}")"
+    local body
+    body=$(curl -fsS -H "Accept: $accept" "$url") || die "Report request failed."
+
+    $as_json && body=$(jq . <<<"$body")
+
+    if [[ -n $out ]]; then
+        printf '%s\n' "$body" > "$out"
+        say "Wrote ${BOLD}$out${OFF} ${DIM}($(wc -c <"$out" | tr -d ' ') bytes)${OFF}"
+    else
+        printf '%s\n' "$body"
+    fi
+}
+
+# ---------------------------------------------------------------- stats, clear
+
+cmd_stats() {
+    require_api
+    local out
+    out=$(curl -fsS "$API/api/stats") || die "Stats request failed."
+    jq . <<<"$out"
+}
+
+cmd_clear() {
+    local path="" all=false
+
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --all)     all=true; shift ;;
+            -h|--help) usage ;;
+            -*)        die "Unknown option for clear: $1" ;;
+            *)         path=$1; shift ;;
+        esac
+    done
+
+    require_api
+
+    if $all; then
+        # Destructive and easy to type by accident, so make it deliberate.
+        if [[ -t 0 ]]; then
+            read -r -p "Delete every project from the graph? [y/N] " reply
+            [[ $reply == [yY]* ]] || { say "Cancelled."; return; }
+        fi
+        curl -fsS -X DELETE "$API/api/scan/all" >/dev/null || die "Clear failed."
+        say "Graph reset."
+        return
+    fi
+
+    [[ -n $path ]] || die "Usage: $(basename "$0") clear <path> | --all"
+
+    local target
+    target=$(to_container_path "$path")
+    curl -fsS -X DELETE "$API/api/scan?projectPath=$target" >/dev/null || die "Clear failed."
+    say "Cleared $target"
+}
+
+cmd_status() {
+    if curl -fsS --max-time 5 "$API/api/stats/health" >/dev/null 2>&1; then
+        say "${GREEN}up${OFF}   $API"
+        [[ -n $HOST_SRC_PATH ]] && printf '     %ssource tree %s mounted at /src%s\n' "$DIM" "$HOST_SRC_PATH" "$OFF"
+    else
+        warn "down  $API"
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------- dispatch
+
+[[ $# -gt 0 ]] || usage 2
+
+cmd=$1; shift
+case $cmd in
+    scan)          cmd_scan "$@" ;;
+    report)        cmd_report "$@" ;;
+    stats)         cmd_stats "$@" ;;
+    clear)         cmd_clear "$@" ;;
+    status)        cmd_status "$@" ;;
+    -h|--help|help) usage ;;
+    *)             die "Unknown command: $cmd. Try '$(basename "$0") --help'." ;;
+esac

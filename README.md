@@ -179,6 +179,43 @@ block in [`index.css`](msg-discovery-frontend/src/index.css) and one entry in
 
 ---
 
+## From the command line
+
+[`scripts/msgdisco`](scripts/msgdisco) does the scan-and-report loop without the UI, which
+is what you want for a batch of repositories or a scheduled re-scan.
+
+```bash
+./scripts/msgdisco status                                  # is the stack up
+./scripts/msgdisco scan ~/src/my-app                       # scan, print a summary
+./scripts/msgdisco scan ~/src/my-app --stream              # same, with live progress
+./scripts/msgdisco report -o report.md                     # Markdown to a file
+./scripts/msgdisco report --systems KAFKA,ACTIVEMQ -o k.md
+./scripts/msgdisco report --json --min-confidence 45       # JSON to stdout
+./scripts/msgdisco clear ~/src/my-app                      # drop one project
+```
+
+**Paths are given as you see them on this host.** `~/src/my-app` is translated to
+`/src/my-app` using `HOST_SRC_PATH` from `.env`, so you never have to hold the bind mount
+in your head — pass a path the container cannot see and it says so, rather than failing
+mid-scan. A path already starting with `/src` is passed through untouched.
+
+It drives the REST API rather than scanning locally. That is the point: the report is
+assembled with Cypher against the graph, so the CLI, the UI and the query console cannot
+disagree about a number. The stack has to be up (`docker compose up -d`); point the CLI at
+a different one with `MSGDISCO_API=http://host:port`.
+
+Scanning several repositories in one go is then a loop:
+
+```bash
+for repo in ~/src/*/; do ./scripts/msgdisco scan "$repo"; done
+./scripts/msgdisco report -o estate-report.md
+```
+
+Every project stays in the graph until cleared, so the final report covers the whole
+estate rather than the last repository scanned.
+
+---
+
 ## The graph
 
 ```cypher
@@ -289,7 +326,9 @@ messaging-discovery/
 ├── msg-discovery-backend/     # Spring Boot: scan, query, stats, files, report
 ├── msg-discovery-frontend/    # React + Vite + Tailwind
 ├── deploy/                    # what goes inside a deployment bundle
-└── scripts/package.sh         # builds dist/msg-discovery-<version>.tar.gz
+└── scripts/
+    ├── msgdisco               # CLI: scan and report against the running stack
+    └── package.sh             # builds dist/msg-discovery-<version>.tar.gz
 ```
 
 The core module has no framework dependencies and produces plain records, so it can be
