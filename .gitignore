@@ -1,8 +1,11 @@
 target/
-node_modules/
 dist/
+node_modules/
 *.log
 .env
 .idea/
 *.iml
 .DS_Store
+
+# Registry config often carries an auth token — keep it local to each machine.
+.npmrc
