@@ -36,6 +36,9 @@ fi
 
 docker info >/dev/null 2>&1 || die "Cannot talk to the Docker daemon. Is it running, and is your user in the 'docker' group?"
 
+# Kept in step with docker-compose.yml; slim bundles pull this rather than shipping it.
+NEO4J_IMAGE=neo4j:5.15-community
+
 # ---------------------------------------------------------------- config
 
 if [[ ! -f .env ]]; then
@@ -55,12 +58,40 @@ set -a; source ./.env; set +a
 
 # ---------------------------------------------------------------- commands
 
+# The bundle arrives in one of three shapes, and which one is knowable from what is
+# on disk rather than from a flag the operator has to remember:
+#   full     images/ archive containing app images + Neo4J   -> load, no network needed
+#   slim     images/ archive containing app images only      -> load, then pull Neo4J
+#   registry no images/ directory at all                     -> pull everything
 load_images() {
   local archive=images/messaging-discovery-images.tar.gz
-  [[ -f "$archive" ]] || die "Image archive not found: $archive"
+
+  if [[ ! -f "$archive" ]]; then
+    say "No image archive in this bundle — pulling from the registry…"
+    "${DC[@]}" pull || die "Pull failed. This bundle needs registry access; check network and 'docker login'."
+    say "Images pulled."
+    return
+  fi
+
   say "Loading images (this takes a minute the first time)…"
   gunzip -c "$archive" | docker load
   say "Images loaded."
+
+  # Slim bundles leave Neo4J out to save ~288 MB; fetch it now rather than letting
+  # `up` fail later with a message about a missing image.
+  if ! docker image inspect "$NEO4J_IMAGE" >/dev/null 2>&1; then
+    say "Neo4J is not in this bundle — pulling $NEO4J_IMAGE…"
+    docker pull "$NEO4J_IMAGE" \
+      || die "Could not pull $NEO4J_IMAGE. A slim bundle needs Docker Hub access; use a full bundle for an air-gapped host."
+  fi
+}
+
+# Health of one service, via compose so it is independent of container naming.
+health_of() {
+  local id
+  id=$("${DC[@]}" ps -q "$1" 2>/dev/null | head -1)
+  [[ -n "$id" ]] || { echo starting; return; }
+  docker inspect "$id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' 2>/dev/null || echo starting
 }
 
 images_present() {
@@ -77,8 +108,10 @@ start() {
   say "Waiting for health…"
   local i backend frontend
   for i in $(seq 1 60); do
-    backend=$(docker inspect msg-discovery-backend  --format '{{.State.Health.Status}}' 2>/dev/null || echo starting)
-    frontend=$(docker inspect msg-discovery-frontend --format '{{.State.Health.Status}}' 2>/dev/null || echo starting)
+    # Ask compose rather than inspecting fixed container names: names are derived from
+    # the project, so this keeps working when several bundles share a host.
+    backend=$(health_of backend)
+    frontend=$(health_of frontend)
     if [[ "$backend" == healthy && "$frontend" == healthy ]]; then
       # Both URLs are derived from the port actually published, not from PUBLIC_URL —
       # PUBLIC_URL only exists to fix up Swagger's "Try it out" target, and printing it

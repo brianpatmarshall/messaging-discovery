@@ -11,11 +11,16 @@
 # Configuration lives in .env next to this file. run.sh creates it from .env.example
 # on first run.
 
+# No `container_name:` anywhere below, deliberately. A fixed name is globally unique on
+# the host, so it stops two bundles - or a bundle and the development stack - from running
+# side by side, which is exactly what the upgrade procedure in README.md asks you to do.
+# Compose derives names from the project instead (the bundle directory), keeping each
+# deployment isolated.
+
 services:
 
   neo4j:
     image: neo4j:5.15-community
-    container_name: msg-discovery-neo4j
     restart: unless-stopped
     ports:
       # Bound to BIND_ADDRESS (default 127.0.0.1) so the database is not exposed to the
@@ -41,7 +46,6 @@ services:
 
   backend:
     image: ${IMAGE_PREFIX:-messaging-discovery}-backend:${VERSION:-latest}
-    container_name: msg-discovery-backend
     restart: unless-stopped
     ports:
       # Also loopback-only by default: the frontend proxies /api internally, so the
@@ -74,7 +78,6 @@ services:
 
   frontend:
     image: ${IMAGE_PREFIX:-messaging-discovery}-frontend:${VERSION:-latest}
-    container_name: msg-discovery-frontend
     restart: unless-stopped
     ports:
       # The only port that normally needs to be reachable. Defaults to all interfaces
