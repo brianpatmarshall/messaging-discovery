@@ -1,8 +1,60 @@
 # Messaging Discovery — deployment bundle
 
 Everything needed to run the app on a VM. **The only prerequisite is Docker** with the
-compose plugin — no JDK, no Maven, no Node, and no access to Maven Central, npm or Docker
-Hub, because all three images travel inside this bundle.
+compose plugin — no JDK, no Maven, no Node, and no access to Maven Central or npm.
+
+Whether you also need registry access depends on how the bundle was built. `MANIFEST.txt`
+records which of the three flavours you have.
+
+---
+
+## Bundle flavours
+
+Every bundle contains `run.sh`, `docker-compose.yml`, `env.example`, this file and
+`MANIFEST.txt`. They differ only in which container images travel with them.
+
+| | Size | `images/` | Needs from the network |
+|---|---|---|---|
+| **full** | ~510 MB | backend, frontend, Neo4J | nothing — works air-gapped |
+| **slim** | ~225 MB | backend, frontend | Docker Hub, for Neo4J |
+| **registry** | a few KB | *(absent)* | your registry **and** Docker Hub |
+
+Neo4J is 288 MB of a full bundle, which is the whole difference between full and slim.
+
+`run.sh` works out which one it has from what is on disk, so there is no flag to remember:
+
+- an `images/` archive is loaded with `docker load`
+- if Neo4J is not among the loaded images, it is pulled before the stack starts
+- no `images/` directory at all means everything is pulled via `docker compose pull`
+
+Either way this happens once. `run.sh` checks whether the images are already present and
+skips straight to starting on subsequent runs.
+
+**Registry bundles need Docker Hub too.** The compose file pins `neo4j:5.15-community`
+directly rather than through `IMAGE_PREFIX`, so only the backend and frontend come from
+your registry. If the host can reach your registry but not Docker Hub, either mirror the
+Neo4J image into your registry and edit `docker-compose.yml`, or use a full bundle.
+
+### Building them
+
+From a checkout of the source, not from this bundle:
+
+```bash
+./scripts/package.sh                        # full — the default
+./scripts/package.sh --slim                 # omit Neo4J
+./scripts/package.sh --registry ghcr.io/me  # push images, ship config only
+```
+
+Registry mode pushes `<registry>/messaging-discovery-backend` and `-frontend`, then writes
+the matching `IMAGE_PREFIX` into the bundle's `env.example` so the target resolves them
+without being told. It is the right mode for repeat deploys: layers dedupe, so an upgrade
+transfers only what actually changed rather than half a gigabyte every time.
+
+Choosing between them:
+
+- **air-gapped target** → full
+- **target can reach Docker Hub** → slim
+- **you run a registry, and deploy often** → registry
 
 ---
 
@@ -121,6 +173,10 @@ cd ../msg-discovery-<new> && ./run.sh
 The Neo4J volume is named and survives, so previous scans are still there. Re-scan to pick
 up detector improvements — scanning is idempotent and clears the old results for that path.
 
+Container names are derived from the bundle directory rather than fixed, so the old and new
+stacks can genuinely sit side by side — only the published ports collide, and those are
+configurable in `.env`.
+
 ---
 
 ## Troubleshooting
@@ -129,6 +185,12 @@ up detector improvements — scanning is idempotent and clears the old results f
 the `docker` group (`sudo usermod -aG docker $USER`, then log out and back in).
 
 **`SCAN_PATH does not exist`** — the path must exist on the VM, not on your laptop.
+
+**`Pull failed. This bundle needs registry access`** — a registry bundle on a host that
+cannot reach the registry. Check the network and `docker login`, or ask for a full bundle.
+
+**`Could not pull neo4j:5.15-community`** — a slim bundle on a host without Docker Hub
+access. A full bundle carries Neo4J and needs no network at all.
 
 **UI loads but everything is empty** — nothing has been scanned yet. Go to **Scan** and
 enter `/src/<project>`.
